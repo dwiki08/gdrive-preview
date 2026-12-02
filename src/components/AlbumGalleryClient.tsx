@@ -12,6 +12,7 @@ import {
   getSavedDriveSetup,
   saveDriveSetup,
 } from '@/lib/storage/drive-setup-storage';
+import { extractDriveFolderId } from '@/lib/utils/drive-folder';
 import type {
   AlbumPage,
   DriveFolder,
@@ -171,9 +172,10 @@ export function AlbumGalleryClient({
     }
 
     const url = new URL(window.location.href);
-    const urlFolder = url.searchParams.get('folder');
+    const rawUrlFolder = url.searchParams.get('folder');
+    const urlFolder = rawUrlFolder ? extractDriveFolderId(rawUrlFolder) ?? '' : '';
     const savedRootFolderId = saved.folderId || defaultFolderId || initialPage.folder.id;
-    const targetFolderId = (!urlFolder && saved.folderId ? saved.folderId : '') || initialPage.folder.id;
+    const targetFolderId = urlFolder || saved.folderId || initialPage.folder.id;
     const savedApiKey = saved.apiKey ?? '';
 
     const shouldFetchSaved =
@@ -192,7 +194,7 @@ export function AlbumGalleryClient({
         setRootFolderId(savedRootFolderId);
       }
       if (targetFolderId) {
-        syncFolderUrl(targetFolderId, defaultFolderId, 'replace');
+        syncFolderUrl(targetFolderId, savedRootFolderId || defaultFolderId, 'replace');
         const payload = await fetchAlbumPage({
           folderId: targetFolderId,
           apiKey: savedApiKey,
