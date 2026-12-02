@@ -17,6 +17,7 @@ export interface DriveMediaItem {
   modifiedTime: string | null;
   thumbnailUrl: string;
   previewUrl: string;
+  originalUrl: string;
   downloadUrl: string;
 }
 

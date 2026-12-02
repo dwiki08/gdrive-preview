@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ChevronRight, Folder, FolderCog, ImageOff, Loader2 } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Folder, FolderCog, ImageOff, Loader2 } from 'lucide-react';
 import { AlbumHeader } from '@/components/AlbumHeader';
 import { FolderSettingsDialog } from '@/components/FolderSettingsDialog';
 import { PhotoGrid } from '@/components/PhotoGrid';
@@ -27,14 +27,22 @@ interface AlbumGalleryClientProps {
   initialError?: string | null;
 }
 
-function syncFolderUrl(folderId: string, defaultFolderId: string) {
+function syncFolderUrl(
+  folderId: string,
+  defaultFolderId: string,
+  mode: 'replace' | 'push' = 'replace'
+) {
   const url = new URL(window.location.href);
   if (!folderId || folderId === defaultFolderId) {
     url.searchParams.delete('folder');
   } else {
     url.searchParams.set('folder', folderId);
   }
-  window.history.replaceState(null, '', url.toString());
+  if (mode === 'push') {
+    window.history.pushState({ folderId }, '', url.toString());
+  } else {
+    window.history.replaceState({ folderId }, '', url.toString());
+  }
 }
 
 export function AlbumGalleryClient({
@@ -45,6 +53,7 @@ export function AlbumGalleryClient({
 }: AlbumGalleryClientProps) {
   const router = useRouter();
   const [albumTitle, setAlbumTitle] = useState(initialPage.folder.title);
+  const [rootFolderId, setRootFolderId] = useState(initialPage.folder.id);
   const [activeFolderId, setActiveFolderId] = useState(initialPage.folder.id);
   const [customApiKey, setCustomApiKey] = useState('');
   const [breadcrumbs, setBreadcrumbs] = useState<DriveFolder[]>(
@@ -66,7 +75,8 @@ export function AlbumGalleryClient({
   const [errorMessage, setErrorMessage] = useState<string | null>(initialError);
   const [isFolderDialogOpen, setIsFolderDialogOpen] = useState(false);
 
-  const isFirstRender = useRef(true);
+  const didRestoreRef = useRef(false);
+  const lastSearchSortRef = useRef({ query: '', sort: 'newest' as SortOption });
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const fetchAlbumPage = useCallback(
@@ -146,8 +156,13 @@ export function AlbumGalleryClient({
     []
   );
 
-  // Restore saved setup from localStorage, or redirect to /setup when unconfigured
+  // Restore saved setup from localStorage once on mount, or redirect to /setup when unconfigured
   useEffect(() => {
+    if (didRestoreRef.current) {
+      return;
+    }
+    didRestoreRef.current = true;
+
     const saved = getSavedDriveSetup();
 
     if (!hasDefaultCredentials && (!saved.folderId || !saved.apiKey)) {
@@ -157,12 +172,13 @@ export function AlbumGalleryClient({
 
     const url = new URL(window.location.href);
     const urlFolder = url.searchParams.get('folder');
-    const targetFolderId = (!urlFolder && saved.folderId ? saved.folderId : '') || activeFolderId;
+    const savedRootFolderId = saved.folderId || defaultFolderId || initialPage.folder.id;
+    const targetFolderId = (!urlFolder && saved.folderId ? saved.folderId : '') || initialPage.folder.id;
     const savedApiKey = saved.apiKey ?? '';
 
     const shouldFetchSaved =
       Boolean(savedApiKey) ||
-      Boolean(targetFolderId && targetFolderId !== activeFolderId);
+      Boolean(targetFolderId && targetFolderId !== initialPage.folder.id);
 
     if (!shouldFetchSaved) {
       return;
@@ -172,8 +188,11 @@ export function AlbumGalleryClient({
       if (savedApiKey) {
         setCustomApiKey(savedApiKey);
       }
+      if (savedRootFolderId) {
+        setRootFolderId(savedRootFolderId);
+      }
       if (targetFolderId) {
-        syncFolderUrl(targetFolderId, defaultFolderId);
+        syncFolderUrl(targetFolderId, defaultFolderId, 'replace');
         const payload = await fetchAlbumPage({
           folderId: targetFolderId,
           apiKey: savedApiKey,
@@ -187,13 +206,17 @@ export function AlbumGalleryClient({
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, [activeFolderId, defaultFolderId, fetchAlbumPage, hasDefaultCredentials, router]);
+  }, [defaultFolderId, fetchAlbumPage, hasDefaultCredentials, initialPage.folder.id, router]);
 
+  // Only re-fetch when searchQuery or sortOrder actually changes
   useEffect(() => {
-    if (isFirstRender.current) {
-      isFirstRender.current = false;
+    if (
+      lastSearchSortRef.current.query === searchQuery &&
+      lastSearchSortRef.current.sort === sortOrder
+    ) {
       return;
     }
+    lastSearchSortRef.current = { query: searchQuery, sort: sortOrder };
 
     if (!activeFolderId) {
       return;
@@ -211,6 +234,38 @@ export function AlbumGalleryClient({
     return () => window.clearTimeout(timer);
   }, [searchQuery, sortOrder, activeFolderId, customApiKey, fetchAlbumPage]);
 
+  // Support browser Back/Forward buttons across subfolders
+  useEffect(() => {
+    const handlePopState = () => {
+      const url = new URL(window.location.href);
+      const targetId = url.searchParams.get('folder') || rootFolderId || defaultFolderId;
+      if (!targetId) return;
+
+      setSelectedIndex(null);
+      setSearchQuery('');
+      lastSearchSortRef.current = { query: '', sort: sortOrder };
+
+      void fetchAlbumPage({
+        folderId: targetId,
+        apiKey: customApiKey,
+        query: '',
+        sort: sortOrder,
+      }).then((payload) => {
+        if (!payload) return;
+        setBreadcrumbs((prev) => {
+          const existingIndex = prev.findIndex((entry) => entry.id === targetId);
+          if (existingIndex >= 0) {
+            return prev.slice(0, existingIndex + 1);
+          }
+          return [{ id: payload.folder.id, name: payload.folder.title }];
+        });
+      });
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [customApiKey, defaultFolderId, fetchAlbumPage, rootFolderId, sortOrder]);
+
   const handleLoadMore = () => {
     if (!nextPageToken || isLoadingMore || !activeFolderId) return;
     void fetchAlbumPage({
@@ -226,8 +281,8 @@ export function AlbumGalleryClient({
   const navigateToSubfolder = async (targetFolder: DriveFolder) => {
     setSelectedIndex(null);
     setSearchQuery('');
-    syncFolderUrl(targetFolder.id, defaultFolderId);
-    saveDriveSetup({ folderId: targetFolder.id });
+    lastSearchSortRef.current = { query: '', sort: sortOrder };
+    syncFolderUrl(targetFolder.id, defaultFolderId, 'push');
     const payload = await fetchAlbumPage({
       folderId: targetFolder.id,
       apiKey: customApiKey,
@@ -252,6 +307,7 @@ export function AlbumGalleryClient({
   }) => {
     saveDriveSetup({ folderId: result.folderId, apiKey: result.apiKey });
     setCustomApiKey(result.apiKey);
+    setRootFolderId(result.albumPage.folder.id);
     setActiveFolderId(result.albumPage.folder.id);
     setAlbumTitle(result.albumPage.folder.title);
     setBreadcrumbs([
@@ -261,17 +317,20 @@ export function AlbumGalleryClient({
     setItems(result.albumPage.items);
     setNextPageToken(result.albumPage.nextPageToken);
     setSearchQuery('');
+    lastSearchSortRef.current = { query: '', sort: sortOrder };
     setSelectedIndex(null);
     setErrorMessage(null);
-    syncFolderUrl(result.albumPage.folder.id, defaultFolderId);
+    syncFolderUrl(result.albumPage.folder.id, defaultFolderId, 'replace');
   };
 
   const handleResetDefault = async () => {
     clearDriveSetup();
     setCustomApiKey('');
+    setRootFolderId(defaultFolderId);
     setSearchQuery('');
+    lastSearchSortRef.current = { query: '', sort: sortOrder };
     setSelectedIndex(null);
-    syncFolderUrl(defaultFolderId, defaultFolderId);
+    syncFolderUrl(defaultFolderId, defaultFolderId, 'replace');
 
     const payload = await fetchAlbumPage({
       folderId: defaultFolderId,
@@ -285,7 +344,7 @@ export function AlbumGalleryClient({
   };
 
   const isCustomConfig =
-    (defaultFolderId ? activeFolderId !== defaultFolderId : Boolean(activeFolderId)) ||
+    (defaultFolderId ? rootFolderId !== defaultFolderId : Boolean(rootFolderId)) ||
     Boolean(customApiKey);
 
   return (
@@ -307,30 +366,40 @@ export function AlbumGalleryClient({
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
         {breadcrumbs.length > 1 ? (
-          <nav aria-label="Folder breadcrumbs" className="mb-5 flex flex-wrap items-center gap-1.5 text-sm">
-            {breadcrumbs.map((crumb, index) => {
-              const isCurrent = index === breadcrumbs.length - 1;
-              return (
-                <div key={crumb.id} className="flex items-center gap-1.5">
-                  {index > 0 ? (
-                    <ChevronRight className="h-3.5 w-3.5 text-[var(--muted)]" aria-hidden="true" />
-                  ) : null}
-                  {isCurrent ? (
-                    <span className="font-medium text-[var(--foreground)]">
-                      {crumb.name}
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => void navigateToSubfolder(crumb)}
-                      className="rounded-md px-1.5 py-0.5 text-[var(--muted)] transition hover:bg-zinc-200/60 hover:text-[var(--foreground)] dark:hover:bg-zinc-800/60"
-                    >
-                      {crumb.name}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+          <nav aria-label="Folder breadcrumbs" className="mb-5 flex flex-wrap items-center gap-2 text-sm">
+            <button
+              type="button"
+              onClick={() => void navigateToSubfolder(breadcrumbs[breadcrumbs.length - 2])}
+              className="inline-flex h-7.5 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 text-xs font-medium text-[var(--foreground)] shadow-xs transition hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Back</span>
+            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {breadcrumbs.map((crumb, index) => {
+                const isCurrent = index === breadcrumbs.length - 1;
+                return (
+                  <div key={crumb.id} className="flex items-center gap-1.5">
+                    {index > 0 ? (
+                      <ChevronRight className="h-3.5 w-3.5 text-[var(--muted)]" aria-hidden="true" />
+                    ) : null}
+                    {isCurrent ? (
+                      <span className="font-medium text-[var(--foreground)]">
+                        {crumb.name}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void navigateToSubfolder(crumb)}
+                        className="rounded-md px-1.5 py-0.5 text-[var(--muted)] transition hover:bg-zinc-200/60 hover:text-[var(--foreground)] dark:hover:bg-zinc-800/60"
+                      >
+                        {crumb.name}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </nav>
         ) : null}
 
@@ -428,7 +497,7 @@ export function AlbumGalleryClient({
 
       <FolderSettingsDialog
         isOpen={isFolderDialogOpen}
-        currentFolderId={activeFolderId}
+        currentFolderId={rootFolderId}
         currentApiKey={customApiKey}
         defaultFolderId={defaultFolderId}
         hasDefaultCredentials={hasDefaultCredentials}

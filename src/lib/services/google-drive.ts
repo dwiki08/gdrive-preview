@@ -80,7 +80,10 @@ function mapDriveFile(file: RawDriveFile, customApiKey?: string | null): DriveMe
     createdTime: file.createdTime ?? null,
     modifiedTime: file.modifiedTime ?? null,
     thumbnailUrl: buildDriveImageUrl(file.id, DRIVE_CONFIG.thumbnailWidth),
-    previewUrl: buildDrivePreviewUrl(file.id, customApiKey),
+    previewUrl: isVideo
+      ? buildDrivePreviewUrl(file.id, customApiKey)
+      : buildDriveImageUrl(file.id, DRIVE_CONFIG.previewWidth),
+    originalUrl: buildDrivePreviewUrl(file.id, customApiKey),
     downloadUrl: buildDriveDownloadUrl(file.id, customApiKey),
   };
 }

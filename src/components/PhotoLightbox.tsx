@@ -1,7 +1,16 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Download, Film, ImageOff, RotateCcw, X } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  Film,
+  ImageOff,
+  RotateCcw,
+  X,
+} from 'lucide-react';
 import type { DriveMediaItem } from '@/lib/types/drive';
 import {
   formatDisplayDate,
@@ -163,6 +172,18 @@ export function PhotoLightbox({
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
+              {currentItem.kind === 'image' ? (
+                <a
+                  href={currentItem.originalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-3 text-xs font-medium text-white transition hover:bg-white/20"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Original</span>
+                </a>
+              ) : null}
+
               <a
                 href={currentItem.downloadUrl}
                 download={currentItem.name}
