@@ -29,6 +29,16 @@ export function getOptionalDriveCredentials(): {
   };
 }
 
+export function resolveDriveApiKey(overrideApiKey?: string | null): string {
+  const apiKey = overrideApiKey?.trim() || getOptionalDriveCredentials().apiKey;
+  if (!apiKey) {
+    throw new Error(
+      'Missing Google Drive API key. Set GOOGLE_DRIVE_API_KEY in .env or configure it in Drive Setup.'
+    );
+  }
+  return apiKey;
+}
+
 export function resolveDriveCredentials(overrides?: {
   apiKey?: string | null;
   folderId?: string | null;

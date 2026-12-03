@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { DRIVE_CONFIG, resolveDriveCredentials } from '@/lib/config/drive-config';
+import { DRIVE_CONFIG, resolveDriveApiKey } from '@/lib/config/drive-config';
 import { isValidDriveApiKey } from '@/lib/utils/drive-folder';
 
 export async function GET(
@@ -22,7 +22,7 @@ export async function GET(
 
   let apiKey: string;
   try {
-    apiKey = resolveDriveCredentials({ apiKey: rawApiKey }).apiKey;
+    apiKey = resolveDriveApiKey(rawApiKey);
   } catch (error) {
     const message =
       error instanceof Error ? error.message : 'Missing Google Drive API key.';
